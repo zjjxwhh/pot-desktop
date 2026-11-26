@@ -5,7 +5,6 @@ import React from 'react';
 
 import { initStore, watchStore, store } from './utils/store';
 import { initEnv } from './utils/env';
-import { initEdgeTtsVersion } from './utils/edge_tts_version';
 import { resolveLanguageDirection } from './utils/language';
 import { mark } from './utils/perf';
 import App from './App';
@@ -44,7 +43,6 @@ initStore()
         mark('initEnv resolved');
         renderApp();
         mark('renderApp returned');
-        void initEdgeTtsVersion();
         watchStore().catch((e) => {
             logError(`watch config failed: ${e?.stack || e}`);
         });

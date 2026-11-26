@@ -5,6 +5,7 @@ mod backup;
 mod clipboard;
 mod cmd;
 mod config;
+mod edge_tts;
 mod error;
 mod hotkey;
 mod lang_detect;
@@ -45,6 +46,8 @@ pub static APP: OnceCell<tauri::AppHandle> = OnceCell::new();
 pub struct StringWrapper(pub Mutex<String>);
 
 fn main() {
+    // Dependencies enable both rustls providers; select one before the first TLS connection.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, cwd| {
             app.notification()
@@ -82,7 +85,6 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_websocket::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -158,6 +160,7 @@ fn main() {
             get_base64,
             copy_img,
             system_ocr,
+            edge_tts::edge_tts,
             set_proxy,
             unset_proxy,
             run_binary,
