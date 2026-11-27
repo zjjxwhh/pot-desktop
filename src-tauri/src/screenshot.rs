@@ -1,8 +1,6 @@
-use screenshots::{
-    image::{imageops, Rgba, RgbaImage},
-    Screen,
-};
+use image::{imageops, Rgba, RgbaImage};
 use tauri::Manager;
+use xcap::Monitor;
 
 // Physical desktop pixels, including negative monitor origins.
 fn desktop_bounds(rects: &[(i32, i32, u32, u32)]) -> Option<(i32, i32, u32, u32)> {
@@ -26,40 +24,33 @@ fn desktop_bounds(rects: &[(i32, i32, u32, u32)]) -> Option<(i32, i32, u32, u32)
 
 #[tauri::command]
 pub fn screenshot(window: tauri::WebviewWindow) -> Result<(), String> {
-    let screens = Screen::all().map_err(|e| e.to_string())?;
-    let rects: Vec<_> = screens
+    let monitors = Monitor::all().map_err(|e| e.to_string())?;
+    let rects = monitors
         .iter()
-        .map(|screen| {
-            let info = screen.display_info;
-            (info.x, info.y, info.width, info.height)
+        .map(|monitor| {
+            Ok((
+                monitor.x()?,
+                monitor.y()?,
+                monitor.width()?,
+                monitor.height()?,
+            ))
         })
-        .collect();
+        .collect::<xcap::XCapResult<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
     let (left, top, width, height) = desktop_bounds(&rects).ok_or("No screens available")?;
     let mut desktop = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 255]));
-    for screen in screens {
-        let info = screen.display_info;
-        // Windows exposes physical bounds to this DPI-aware process; avoid
-        // applying the display scale a second time in screenshots::capture.
-        #[cfg(target_os = "windows")]
-        let image = screen.capture_area_ignore_area_check(0, 0, info.width, info.height);
-        #[cfg(not(target_os = "windows"))]
-        let image = screen.capture();
-        let image = image.map_err(|e| e.to_string())?;
-        let image = if image.dimensions() == (info.width, info.height) {
+    for (monitor, (x, y, width, height)) in monitors.iter().zip(rects) {
+        let image = monitor.capture_image().map_err(|e| e.to_string())?;
+        let image = if image.dimensions() == (width, height) {
             image
         } else {
-            imageops::resize(
-                &image,
-                info.width,
-                info.height,
-                imageops::FilterType::Lanczos3,
-            )
+            imageops::resize(&image, width, height, imageops::FilterType::Lanczos3)
         };
         imageops::replace(
             &mut desktop,
             &image,
-            i64::from(info.x) - i64::from(left),
-            i64::from(info.y) - i64::from(top),
+            i64::from(x) - i64::from(left),
+            i64::from(y) - i64::from(top),
         );
     }
     let mut path = dirs::cache_dir().ok_or("Cache directory unavailable")?;

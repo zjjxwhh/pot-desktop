@@ -55,6 +55,7 @@
                     "libxdo-dev",
                     "libxcb1",
                     "libxrandr2",
+                    "libpipewire-0.3-0 | libpipewire-0.3-0t64",
                     "tesseract-ocr"
                 ]
             },
@@ -63,6 +64,7 @@
                     "libxdo-dev",
                     "libxcb1",
                     "libxrandr2",
+                    "pipewire-libs",
                     "tesseract-ocr"
                 ]
             }
