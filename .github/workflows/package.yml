@@ -170,16 +170,6 @@ jobs:
             matrix:
                 platform: [windows-latest]
                 target: [x86_64-pc-windows-msvc, i686-pc-windows-msvc, aarch64-pc-windows-msvc]
-                include:
-                    - os: windows-latest
-                      target: x86_64-pc-windows-msvc
-                      toolchain: stable-x86_64-pc-windows-msvc
-                    - os: windows-latest
-                      target: i686-pc-windows-msvc
-                      toolchain: stable-i686-pc-windows-msvc
-                    - os: windows-latest
-                      target: aarch64-pc-windows-msvc
-                      toolchain: stable-aarch64-pc-windows-msvc
         runs-on: ${{ matrix.platform }}
         steps:
             - uses: actions/download-artifact@v4
@@ -191,10 +181,8 @@ jobs:
                   node-version: 24
             - name: Install Rust Stable
               uses: dtolnay/rust-toolchain@stable
-            - name: install dependencies
-              run: |
-                  rustup target add ${{ matrix.target }}
-                  rustup toolchain install --force-non-host ${{ matrix.toolchain }}
+              with:
+                  targets: ${{ matrix.target }}
             - name: Setup pnpm
               uses: pnpm/action-setup@v4
               with:
@@ -233,15 +221,12 @@ jobs:
                     - os: windows-latest
                       arch: x64
                       target: x86_64-pc-windows-msvc
-                      toolchain: stable-x86_64-pc-windows-msvc
                     - os: windows-latest
                       arch: x86
                       target: i686-pc-windows-msvc
-                      toolchain: stable-i686-pc-windows-msvc
                     - os: windows-latest
                       arch: arm64
                       target: aarch64-pc-windows-msvc
-                      toolchain: stable-aarch64-pc-windows-msvc
         runs-on: ${{ matrix.platform }}
         steps:
             - uses: actions/download-artifact@v4
@@ -253,10 +238,8 @@ jobs:
                   node-version: 24
             - name: Install Rust Stable
               uses: dtolnay/rust-toolchain@stable
-            - name: install dependencies
-              run: |
-                  rustup target add ${{ matrix.target }}
-                  rustup toolchain install --force-non-host ${{ matrix.toolchain }}
+              with:
+                  targets: ${{ matrix.target }}
             - name: Setup pnpm
               uses: pnpm/action-setup@v4
               with:
