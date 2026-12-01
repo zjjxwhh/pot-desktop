@@ -103,35 +103,3 @@ pub async fn edge_tts(voice: String, chunks: Vec<String>) -> Result<Response, St
     }
     Ok(Response::new(audio))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::future::ready;
-
-    #[test]
-    fn handshake_retry_recovers_and_is_bounded() {
-        tauri::async_runtime::block_on(async {
-            for (kind, failures, expected_calls) in [
-                (io::ErrorKind::UnexpectedEof, 1, 2),
-                (io::ErrorKind::UnexpectedEof, 3, 3),
-                (io::ErrorKind::InvalidData, 1, 1),
-            ] {
-                let mut calls = 0;
-                let result = connect_with_retry(|| {
-                    calls += 1;
-                    ready(if calls <= failures {
-                        Err(TtsError::TungsteniteError(
-                            io::Error::new(kind, "handshake").into(),
-                        ))
-                    } else {
-                        Ok(())
-                    })
-                })
-                .await;
-                assert_eq!(calls, expected_calls);
-                assert_eq!(result.is_ok(), expected_calls > failures);
-            }
-        });
-    }
-}

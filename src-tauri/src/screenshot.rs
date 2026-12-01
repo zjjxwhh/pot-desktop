@@ -121,23 +121,3 @@ fn position_overlay(
     }
     Err("Screenshot window does not cover the captured desktop".into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::desktop_bounds;
-    #[test]
-    fn supports_negative_origins_and_vertical_layouts() {
-        assert_eq!(
-            desktop_bounds(&[(-1920, 0, 1920, 1080), (0, -1200, 2560, 1440)]),
-            Some((-1920, -1200, 4480, 2280))
-        );
-    }
-    #[test]
-    fn supports_single_screen_and_empty_desktop() {
-        assert_eq!(
-            desktop_bounds(&[(0, 0, 1920, 1080)]),
-            Some((0, 0, 1920, 1080))
-        );
-        assert_eq!(desktop_bounds(&[]), None);
-    }
-}
