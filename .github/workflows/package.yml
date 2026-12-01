@@ -210,72 +210,6 @@ jobs:
                   token: ${{ secrets.GITHUB_TOKEN }}
                   files: src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup*
 
-    build-for-windows-fix-runtime:
-        needs: change-version
-        strategy:
-            fail-fast: false
-            matrix:
-                platform: [windows-latest]
-                target: [x86_64-pc-windows-msvc, i686-pc-windows-msvc, aarch64-pc-windows-msvc]
-                include:
-                    - os: windows-latest
-                      arch: x64
-                      target: x86_64-pc-windows-msvc
-                    - os: windows-latest
-                      arch: x86
-                      target: i686-pc-windows-msvc
-                    - os: windows-latest
-                      arch: arm64
-                      target: aarch64-pc-windows-msvc
-        runs-on: ${{ matrix.platform }}
-        steps:
-            - uses: actions/download-artifact@v4
-              with:
-                  name: source
-            - name: Setup Nodejs
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 24
-            - name: Install Rust Stable
-              uses: dtolnay/rust-toolchain@stable
-              with:
-                  targets: ${{ matrix.target }}
-            - name: Setup pnpm
-              uses: pnpm/action-setup@v4
-              with:
-                  version: 11
-            - name: Install Dependencies
-              run: pnpm install
-            - name: Code Format
-              run: pnpm prettier --write .
-            - name: Download WebView2 Runtime
-              run: |
-                  invoke-webrequest -uri https://github.com/zjjxwhh/pot-desktop/releases/download/WebView2/Microsoft.WebView2.FixedVersionRuntime.151.0.4129.86.${{ matrix.arch }}.cab -outfile Microsoft.WebView2.FixedVersionRuntime.151.0.4129.86.${{ matrix.arch }}.cab
-                  Expand .\Microsoft.WebView2.FixedVersionRuntime.151.0.4129.86.${{ matrix.arch }}.cab -F:* ./src-tauri
-                  Remove-Item .\src-tauri\tauri.windows.conf.json
-                  Rename-Item .\src-tauri\webview.${{ matrix.arch }}.json tauri.windows.conf.json
-            - name: Build and Package
-              run: |
-                  $env:TAURI_SIGNING_PRIVATE_KEY="${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"
-                  $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
-                  pnpm tauri build -b nsis --target ${{ matrix.target }}
-                  Rename-Item .\src-tauri\target\${{ matrix.target }}\release\bundle\nsis\pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}-setup.exe pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}_fix_webview2_runtime-setup.exe
-                  Rename-Item .\src-tauri\target\${{ matrix.target }}\release\bundle\nsis\pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}-setup.nsis.zip pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}_fix_webview2_runtime-setup.nsis.zip
-                  Rename-Item .\src-tauri\target\${{ matrix.target }}\release\bundle\nsis\pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}-setup.nsis.zip.sig pot_${{needs.change-version.outputs.version}}_${{ matrix.arch }}_fix_webview2_runtime-setup.nsis.zip.sig
-            - name: Upload Artifacts
-              uses: actions/upload-artifact@v4
-              with:
-                  name: windows_fix_webview_runtime_${{ matrix.target }}
-                  path: src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup*
-                  if-no-files-found: error
-            - name: Upload Release
-              if: startsWith(github.ref, 'refs/tags')
-              uses: softprops/action-gh-release@v1
-              with:
-                  body_path: CHANGELOG
-                  token: ${{ secrets.GITHUB_TOKEN }}
-                  files: src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*setup*
-
     build-for-linux:
         needs: change-version
         strategy:
@@ -357,7 +291,7 @@ jobs:
                   files: src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
 
     release-update:
-        needs: [build-for-macos, build-for-windows, build-for-linux, build-for-windows-fix-runtime]
+        needs: [build-for-macos, build-for-windows, build-for-linux]
         runs-on: ubuntu-latest
         if: startsWith(github.ref, 'refs/tags')
         steps:
@@ -384,9 +318,7 @@ jobs:
             - name: pnpm install
               run: pnpm install
             - name: Release updater file
-              run: |
-                  pnpm run updater
-                  pnpm run updater:fixRuntime
+              run: pnpm run updater
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             - name: Upload Release
@@ -395,6 +327,4 @@ jobs:
                   body: ${{env.VERSION}}
                   tag_name: updater
                   token: ${{ secrets.GITHUB_TOKEN }}
-                  files: |
-                      update.json
-                      update-fix-runtime.json
+                  files: update.json

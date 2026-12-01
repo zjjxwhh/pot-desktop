@@ -193,8 +193,6 @@
 
     윈도우-브라우저에서 사용하는 WebView2 기능이 설치되지 않았거나 비활성화 된 경우 입니다. 이 때는 WebView2 를 설치하거나 기능을 재설정 하십시오.
 
-    회사/기업 사용자의 경우 WebView2 기능이 설치되지 않았거나 비활성화된 경우가 있습니다. 이 경우 다음을 설치하십시오. WebView2 version `pot_{version} at [Release](https://github.com/zjjxwhh/pot-desktop/releases/latest) _{arch}_fix_webview2_runtime-setup.exe`
-
     문제가 해결되지 않는 경우, Windows 7 compatibility mode에서 시도해 보십시오.
 
 ## MacOS 맥OS

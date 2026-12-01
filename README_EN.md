@@ -193,8 +193,6 @@ The [Template](https://pot-app.com/en/plugin.html#template) section in the [Plug
 
     Check if WebView2 is uninstalled/disabled, if so, install WebView2 manually or restore it.
 
-    If the enterprise edition system is inconvenient to install or cannot install WebView2, please try to download the fix WebView2 version `pot_{version} at [Release](https://github.com/zjjxwhh/pot-desktop/releases/latest) _{arch}_fix_webview2_runtime-setup.exe`
-
     If the issue persists, please try starting in Windows 7 compatibility mode.
 
 ## MacOS
