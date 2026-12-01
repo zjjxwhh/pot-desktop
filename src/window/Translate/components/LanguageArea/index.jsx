@@ -5,7 +5,7 @@ import React, { useEffect } from 'react';
 import { atom, useAtom, useAtomValue } from 'jotai';
 
 import { languageList, LanguageFlag, resolveTargetLanguage } from '../../../../utils/language';
-import { detectLanguageAtom } from '../SourceArea';
+import { detectLanguageAtom, submissionAtom } from '../SourceArea';
 import { useConfig } from '../../../../hooks';
 
 export const sourceLanguageAtom = atom();
@@ -20,13 +20,14 @@ export default function LanguageArea() {
     const [sourceLanguage, setSourceLanguage] = useAtom(sourceLanguageAtom);
     const [targetLanguage, setTargetLanguage] = useAtom(targetLanguageAtom);
     const detectLanguage = useAtomValue(detectLanguageAtom);
+    const submission = useAtomValue(submissionAtom);
     const { t } = useTranslation();
 
     const displayTargetLanguage = resolveTargetLanguage(
         sourceLanguage,
         targetLanguage,
         detectLanguage,
-        translateSecondLanguage
+        submission?.secondLanguage ?? translateSecondLanguage
     );
 
     useEffect(() => {

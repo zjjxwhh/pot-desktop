@@ -2,6 +2,8 @@ import {
     Modal,
     useOverlayState,
     Table,
+    Tabs,
+    Surface,
     TextArea,
     TextField,
     Button,
@@ -10,7 +12,7 @@ import {
     EmptyState,
     toast,
 } from '@heroui/react';
-import { IconInbox } from '@tabler/icons-react';
+import { IconInbox, IconLanguage } from '@tabler/icons-react';
 import { readDir, BaseDirectory, readTextFile, exists } from '@tauri-apps/plugin-fs';
 import { appConfigDir, join } from '@tauri-apps/api/path';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -23,69 +25,103 @@ import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as builtinServices from '../../../../services/translate';
 import { useConfig } from '../../../../hooks';
 import { LanguageFlag } from '../../../../utils/language';
+import { resolveServiceIcon } from '../../../../utils/service_icon';
 import { store } from '../../../../utils/store';
-import { osType } from '../../../../utils/env';
 import {
     ServiceSourceType,
-    ServiceType,
+    INSTANCE_NAME_CONFIG_KEY,
     getServiceName,
     getServiceSouceType,
-    whetherAvailableService,
 } from '../../../../utils/service_instance';
+
+const historyDb = Database.get('sqlite:history.db');
 
 export default function History() {
     const [collectionServiceList] = useConfig('collection_service_list', []);
     const state = useOverlayState();
     const [pluginList, setPluginList] = useState(null);
     const [selectedItem, setSelectItem] = useState(null);
+    const [service, setService] = useState('');
+    const [edits, setEdits] = useState({});
+    const activeResult = edits[service] ?? selectedItem?.results[service] ?? '';
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
     const [items, setItems] = useState([]);
     const { t } = useTranslation();
     useEffect(() => {
-        init();
         loadPluginList();
     }, []);
 
     useEffect(() => {
-        getData();
-    }, [total, page]);
+        let active = true;
+        readPage(page).then(({ count, rows }) => {
+            if (active) {
+                setTotal(count);
+                setItems(rows);
+            }
+        }).catch((error) => toast.danger(String(error)));
+        return () => { active = false; };
+    }, [page]);
 
-    const init = async () => {
-        const db = await Database.load('sqlite:history.db');
-        const result = await db.select('SELECT COUNT(*) FROM history');
-        if (result[0] && result[0]['COUNT(*)']) {
-            setTotal(result[0]['COUNT(*)']);
-        }
-    };
-    const getData = async () => {
-        const db = await Database.load('sqlite:history.db');
-        let result = await db.select('SELECT * FROM history ORDER BY id DESC LIMIT 20 OFFSET $1', [20 * (page - 1)]);
-        setItems(result);
-    };
+    async function readPage(pageNumber) {
+        const [{ count }] = await historyDb.select('SELECT COUNT(*) AS count FROM history');
+        const rows = await historyDb.select(
+            `SELECT id, text, source, target, timestamp,
+                    (SELECT json_group_array(key) FROM json_each(history.results)) AS services
+             FROM history ORDER BY timestamp DESC, id DESC LIMIT 20 OFFSET $1`,
+            [20 * (pageNumber - 1)]
+        );
+        const parsed = rows.map((row) => ({ ...row, services: JSON.parse(row.services) }));
+        const keys = new Set(parsed.flatMap((row) => row.services.slice(0, 5)));
+        const configs = new Map(await Promise.all(Array.from(keys, async (key) => [key, await store.get(key)])));
+        return {
+            count,
+            rows: parsed.map((row) => ({
+                ...row,
+                visibleServices: row.services.slice(0, 5).map((key) => ({ key, config: configs.get(key) })),
+            })),
+        };
+    }
 
-    const getSelectedData = async (id) => {
-        const db = await Database.load('sqlite:history.db');
-        let result = await db.select('SELECT * FROM history WHERE id=$1', [id]);
-        setSelectItem(result[0]);
-    };
-    const clearData = async () => {
-        const db = await Database.load('sqlite:history.db');
-        await db.execute('DROP TABLE history');
-        await db.execute('VACUUM');
+    function serviceDetails(key, config) {
+        const name = getServiceName(key);
+        const plugin = pluginList.translate[name];
+        return {
+            key,
+            label: config?.[INSTANCE_NAME_CONFIG_KEY] || plugin?.display || t(`services.translate.${name}.title`, { defaultValue: name }),
+            icon: resolveServiceIcon(config, plugin?.icon ?? builtinServices[name]?.info.icon),
+        };
+    }
+
+    async function openItem(id) {
+        const [row] = await historyDb.select('SELECT * FROM history WHERE id=$1', [id]);
+        if (!row) return;
+        const item = { ...row, results: JSON.parse(row.results) };
+        const services = Object.keys(item.results);
+        const tabs = await Promise.all(services.map(async (key) => serviceDetails(key, await store.get(key))));
+        setService(services[0]);
+        setEdits({});
+        setSelectItem({ ...item, tabs });
+        state.open();
+    }
+
+    async function clearData() {
+        await historyDb.execute('DELETE FROM history');
+        await historyDb.execute('VACUUM');
         setItems([]);
         setTotal(0);
         setPage(1);
-    };
-    const updateData = async () => {
-        const db = await Database.load('sqlite:history.db');
-        await db.execute('UPDATE history SET text=$1, result=$2 WHERE id=$3', [
-            selectedItem.text,
-            selectedItem.result,
-            selectedItem.id,
-        ]);
-        await getData();
-    };
+    }
+
+    async function updateData() {
+        await historyDb.execute(
+            'UPDATE history SET text=$1, results=json_patch(results, $2) WHERE id=$3',
+            [selectedItem.text.trim(), JSON.stringify(edits), selectedItem.id]
+        );
+        const { count, rows } = await readPage(page);
+        setTotal(count);
+        setItems(rows);
+    }
 
     const formatDate = (date) => {
         function padTo2Digits(num) {
@@ -159,79 +195,55 @@ export default function History() {
                             </EmptyState>
                         ) : (
                             <Table.Content
+                                className='w-full table-fixed'
                                 selectionMode='single'
                                 selectionBehavior='toggle'
-                                onRowAction={(id) => {
-                                    getSelectedData(id);
-                                    state.open();
-                                }}
+                                onRowAction={(id) => openItem(id).catch((error) => toast.danger(String(error)))}
                             >
                                 <Table.Header className='hidden'>
-                                    <Table.Column id='service' isRowHeader>{t('config.history.service')}</Table.Column>
-                                    <Table.Column id='text'>{t('config.history.text')}</Table.Column>
+                                    <Table.Column id='service'>{t('config.history.service')}</Table.Column>
+                                    <Table.Column id='text' isRowHeader>{t('config.history.text')}</Table.Column>
                                     <Table.Column id='source'>{t('config.history.source')}</Table.Column>
                                     <Table.Column id='target'>{t('config.history.target')}</Table.Column>
-                                    <Table.Column id='result'>{t('config.history.result')}</Table.Column>
                                     <Table.Column id='timestamp'>{t('config.history.timestamp')}</Table.Column>
                                 </Table.Header>
                                 <Table.Body items={items}>
-                                {(item) =>
-                                    whetherAvailableService(item.service, {
-                                        [ServiceSourceType.BUILDIN]: builtinServices,
-                                        [ServiceSourceType.PLUGIN]: pluginList[ServiceType.TRANSLATE],
-                                    }) && (
+                                {(item) => {
+                                    const services = item.services;
+                                    return (
                                         <Table.Row id={item.id}>
-                                            <Table.Cell className='px-0 ps-3'>
-                                                {getServiceSouceType(item.service) === ServiceSourceType.PLUGIN ? (
-                                                    <img
-                                                        src={pluginList['translate'][getServiceName(item.service)].icon}
-                                                        className='size-4.5 min-w-4.5 shrink-0 my-auto me-2'
-                                                        draggable={false}
-                                                    />
-                                                ) : (
-                                                    <img
-                                                        src={`${builtinServices[getServiceName(item.service)].info.icon}`}
-                                                        className='size-4 min-w-4 shrink-0 my-auto me-2'
-                                                        draggable={false}
-                                                    />
-                                                )}
+                                            <Table.Cell className='w-30 px-2'>
+                                                <div className='flex items-center gap-1'>
+                                                    {item.visibleServices.map(({ key, config }) => {
+                                                        const { label, icon } = serviceDetails(key, config);
+                                                        return icon ? (
+                                                            <img key={key} src={icon} alt={label} title={label} className='size-4 shrink-0' />
+                                                        ) : (
+                                                            <IconLanguage key={key} aria-label={label} role='img' className='size-4 shrink-0' />
+                                                        );
+                                                    })}
+                                                    {services.length > 5 && <span className='text-xs'>+{services.length - 5}</span>}
+                                                </div>
                                             </Table.Cell>
-                                            <Table.Cell className='px-0'>
-                                                <p
-                                                    className={`whitespace-nowrap ${
-                                                        osType === 'linux'
-                                                            ? 'w-[calc((100vw-287px-26px-60px-140px-30px)*0.5)]'
-                                                            : 'w-[calc((100vw-287px-26px-60px-140px)*0.5)]'
-                                                    } text-ellipsis overflow-hidden`}
-                                                >
+                                            <Table.Cell className='px-1'>
+                                                <p className='truncate'>
                                                     {item.text}
                                                 </p>
                                             </Table.Cell>
-                                            <Table.Cell className='px-0'>
+                                            <Table.Cell className='w-7 px-0'>
                                                 <span className={`fi fi-${LanguageFlag[item.source]}`} />
                                             </Table.Cell>
-                                            <Table.Cell className='px-0'>
+                                            <Table.Cell className='w-7 px-0'>
                                                 <span className={`fi fi-${LanguageFlag[item.target]}`} />
                                             </Table.Cell>
-                                            <Table.Cell className='px-0 ps-1'>
-                                                <p
-                                                    className={`whitespace-nowrap ${
-                                                        osType === 'linux'
-                                                            ? 'w-[calc((100vw-287px-26px-60px-140px-30px)*0.5)]'
-                                                            : 'w-[calc((100vw-287px-26px-60px-140px)*0.5)]'
-                                                    } text-ellipsis overflow-hidden`}
-                                                >
-                                                    {item.result}
-                                                </p>
-                                            </Table.Cell>
-                                            <Table.Cell className='px-0'>
-                                                <p className='text-center whitespace-nowrap w-35'>
+                                            <Table.Cell className='w-35 px-0'>
+                                                <p className='text-center whitespace-nowrap'>
                                                     {formatDate(new Date(item.timestamp))}
                                                 </p>
                                             </Table.Cell>
                                         </Table.Row>
-                                    )
-                                }
+                                    );
+                                }}
                             </Table.Body>
                         </Table.Content>
                         )}
@@ -264,7 +276,7 @@ export default function History() {
                             ))}
                             <Pagination.Item>
                                 <Pagination.Next
-                                    isDisabled={page === Math.ceil(total / 20)}
+                                    isDisabled={page >= Math.ceil(total / 20)}
                                     onPress={() => setPage(page + 1)}
                                 >
                                     <Pagination.NextIcon />
@@ -287,33 +299,14 @@ export default function History() {
                 >
                     <Modal.Backdrop>
                         <Modal.Container scroll='inside'>
-                            <Modal.Dialog className='h-[75vh] max-h-125'>
+                            <Modal.Dialog aria-label={t('config.history.text')} className='h-[75vh] max-h-125'>
                                 {({ close }) =>
                                     selectedItem && (
                                         <>
-                                            <Modal.Header>
-                                                <div className='flex justify-start mb-3'>
-                                                    {getServiceSouceType(selectedItem.service) === ServiceSourceType.PLUGIN ? (
-                                                        <img
-                                                            src={
-                                                                pluginList['translate'][getServiceName(selectedItem.service)]
-                                                                    .icon
-                                                            }
-                                                            className='size-6 shrink-0 m-auto'
-                                                            draggable={false}
-                                                        />
-                                                    ) : (
-                                                        <img
-                                                            src={`${builtinServices[getServiceName(selectedItem.service)].info.icon}`}
-                                                            className='size-6 shrink-0 m-auto ms-2'
-                                                            draggable={false}
-                                                        />
-                                                    )}
-                                                </div>
-                                            </Modal.Header>
-                                            <Modal.Body className='flex flex-col gap-4'>
+                                            <Modal.Body className='grid grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)]'>
                                                 <TextField
                                                     className='flex-1 min-h-0 flex flex-col'
+                                                    aria-label={t('config.history.text')}
                                                     value={selectedItem.text}
                                                     onChange={(value) => {
                                                         setSelectItem({ ...selectedItem, text: value });
@@ -324,29 +317,39 @@ export default function History() {
                                                         className='flex-1 min-h-0 resize-none outline-none'
                                                     />
                                                 </TextField>
-                                                <TextField
-                                                    className='flex-1 min-h-0 flex flex-col'
-                                                    value={selectedItem.result}
-                                                    onChange={(value) => {
-                                                        setSelectItem({ ...selectedItem, result: value });
-                                                    }}
-                                                >
-                                                    <TextArea
-                                                        variant='secondary'
-                                                        className='flex-1 min-h-0 resize-none outline-none'
-                                                    />
-                                                </TextField>
+                                                <Surface variant='secondary' className='row-span-2 mt-4 grid min-h-0 min-w-0 grid-rows-subgrid rounded-field'>
+                                                    <Tabs selectedKey={service} onSelectionChange={setService} className='contents'>
+                                                        <Tabs.ListContainer className='overflow-x-auto rounded-t-field rounded-b-none'>
+                                                            <Tabs.List aria-label={t('config.history.service')}>
+                                                                {selectedItem.tabs.map(({ key, label, icon }) => (
+                                                                    <Tabs.Tab key={key} id={key} className='flex items-center gap-1.5 rounded-field whitespace-nowrap'>
+                                                                        {icon ? (
+                                                                            <img src={icon} alt='' className='size-4 shrink-0' />
+                                                                        ) : (
+                                                                            <IconLanguage aria-hidden='true' className='size-4 shrink-0' />
+                                                                        )}
+                                                                        {label}
+                                                                        <Tabs.Indicator className='rounded-field' />
+                                                                    </Tabs.Tab>
+                                                                ))}
+                                                            </Tabs.List>
+                                                        </Tabs.ListContainer>
+                                                        {Object.keys(selectedItem.results).map((key) => (
+                                                            <Tabs.Panel key={key} id={key} className='min-h-0 p-0'>
+                                                                <TextField
+                                                                    aria-label={t('config.history.result')}
+                                                                    className='h-full flex flex-col'
+                                                                    value={edits[key] ?? selectedItem.results[key]}
+                                                                    onChange={(value) => setEdits((prev) => ({ ...prev, [key]: value }))}
+                                                                >
+                                                                    <TextArea variant='secondary' className='flex-1 min-h-0 resize-none rounded-t-none' />
+                                                                </TextField>
+                                                            </Tabs.Panel>
+                                                        ))}
+                                                    </Tabs>
+                                                </Surface>
                                             </Modal.Body>
                                             <Modal.Footer className='flex justify-between'>
-                                                <Button
-                                                    variant='primary'
-                                                    onPress={async () => {
-                                                        await updateData();
-                                                        close();
-                                                    }}
-                                                >
-                                                    {t('common.save')}
-                                                </Button>
                                                 <ButtonGroup>
                                                     {collectionServiceList &&
                                                         collectionServiceList.map((instanceKey) => {
@@ -366,7 +369,7 @@ export default function History() {
                                                                                 'collection',
                                                                                 getServiceName(instanceKey)
                                                                             );
-                                                                            func(selectedItem.text, selectedItem.result, {
+                                                                            func(selectedItem.text, activeResult, {
                                                                                 config: pluginConfig,
                                                                                 utils,
                                                                             }).then(
@@ -387,7 +390,7 @@ export default function History() {
                                                                             ]
                                                                                 .collection(
                                                                                     selectedItem.text,
-                                                                                    selectedItem.result,
+                                                                                    activeResult,
                                                                                     {
                                                                                         config: instanceConfig,
                                                                                     }
@@ -424,6 +427,19 @@ export default function History() {
                                                             );
                                                         })}
                                                 </ButtonGroup>
+                                                <Button
+                                                    variant='primary'
+                                                    onPress={async () => {
+                                                        try {
+                                                            await updateData();
+                                                            close();
+                                                        } catch (error) {
+                                                            toast.danger(String(error));
+                                                        }
+                                                    }}
+                                                >
+                                                    {t('common.save')}
+                                                </Button>
                                             </Modal.Footer>
                                         </>
                                     )

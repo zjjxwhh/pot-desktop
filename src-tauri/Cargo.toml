@@ -49,6 +49,8 @@ reqwest = { version = "0.13", features = ["json"] }
 reqwest_dav = "0.3.3"
 rust-s3 = { version = "0.37", features = ["fail-on-err"] }
 zip = "8.6.0"
+sqlx = { version = "0.8.6", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tempfile = "3"
 walkdir = "2.5"
 thiserror = "2.0"
 font-kit = "0.14.3"

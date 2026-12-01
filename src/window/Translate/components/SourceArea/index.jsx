@@ -7,27 +7,32 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { atom, useAtom } from 'jotai';
+import { atom, useAtom, useSetAtom } from 'jotai';
 import { getServiceName, getServiceSouceType, ServiceSourceType } from '../../../../utils/service_instance';
-import { useConfig, useSyncAtom, useVoice } from '../../../../hooks';
+import { useConfig, useVoice } from '../../../../hooks';
 import { warmUpAudioOutput } from '../../../../utils/audio_output';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import { LanguageFlag } from '../../../../utils/language.ts';
 import { normalizeText, appendText } from '../../../../utils/text_utils.js';
 import * as recognizeServices from '../../../../services/recognize';
 import * as builtinTtsServices from '../../../../services/tts';
+import { store } from '../../../../utils/store';
 import detect from '../../../../utils/lang_detect';
 
 const appWindow = getCurrentWebviewWindow();
 
-export const sourceTextAtom = atom('');
+export const submissionAtom = atom(null);
 export const detectLanguageAtom = atom('');
 
 let unlisten = null;
 
 export default function SourceArea(props) {
     const { pluginList, serviceInstanceConfigMap } = props;
-    const [sourceText, setSourceText, syncSourceText] = useSyncAtom(sourceTextAtom);
+    const [sourceText, setSourceText] = useState('');
+    const draft = useRef('');
+    const generation = useRef(0);
+    const timer = useRef();
+    const setSubmission = useSetAtom(submissionAtom);
     const [detectLanguage, setDetectLanguage] = useAtom(detectLanguageAtom);
     const [incrementalTranslate] = useConfig('incremental_translate', false);
     const [dynamicTranslate] = useConfig('dynamic_translate', false);
@@ -51,13 +56,14 @@ export default function SourceArea(props) {
             appWindow.show();
             appWindow.setFocus();
         }
+        const version = invalidateDraft();
         // 清空检测语言
         setDetectLanguage('');
         if (text === '[INPUT_TRANSLATE]') {
             setWindowType('[INPUT_TRANSLATE]');
             appWindow.show();
             appWindow.setFocus();
-            setSourceText('', true);
+            updateDraft('');
         } else if (text === '[IMAGE_TRANSLATE]') {
             setWindowType('[IMAGE_TRANSLATE]');
             const base64 = await invoke('get_base64');
@@ -77,21 +83,14 @@ export default function SourceArea(props) {
                     ).then(
                         (v) => {
                             const newText = normalizeText(v, deleteNewline);
-                            if (incrementalTranslate) {
-                                setSourceText((oldText) => appendText(oldText, newText));
-                            } else {
-                                setSourceText(newText);
-                            }
-                            detect_language(newText).then(() => {
-                                syncSourceText();
-                            });
+                            submitIncoming(newText, version);
                         },
                         (e) => {
-                            setSourceText(e.toString());
+                            if (generation.current === version) updateDraft(e.toString());
                         }
                     );
                 } else {
-                    setSourceText(t('translate.language_not_supported'));
+                    updateDraft(t('translate.language_not_supported'));
                 }
             } else {
                 if (recognizeLanguage in recognizeServices[getServiceName(serviceInstanceKey)].Language) {
@@ -107,43 +106,27 @@ export default function SourceArea(props) {
                         .then(
                             (v) => {
                                 const newText = normalizeText(v, deleteNewline);
-                                if (incrementalTranslate) {
-                                    setSourceText((oldText) => appendText(oldText, newText));
-                                } else {
-                                    setSourceText(newText);
-                                }
-                                detect_language(newText).then(() => {
-                                    syncSourceText();
-                                });
+                                submitIncoming(newText, version);
                             },
                             (e) => {
-                                setSourceText(e.toString());
+                                if (generation.current === version) updateDraft(e.toString());
                             }
                         );
                 } else {
-                    setSourceText(t('translate.language_not_supported'));
+                    updateDraft(t('translate.language_not_supported'));
                 }
             }
         } else {
             setWindowType('[SELECTION_TRANSLATE]');
             const newText = normalizeText(text, deleteNewline);
-            if (incrementalTranslate) {
-                setSourceText((old) => appendText(old, newText));
-            } else {
-                setSourceText(newText);
-            }
-            detect_language(newText).then(() => {
-                syncSourceText();
-            });
+            submitIncoming(newText, version);
         }
     };
 
     const keyDown = (event) => {
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
-            detect_language(sourceText).then(() => {
-                syncSourceText();
-            });
+            submitTranslation(sourceText);
         }
         if (event.key === 'Escape') {
             appWindow.close();
@@ -230,30 +213,54 @@ export default function SourceArea(props) {
         el.style.height = Math.max(el.scrollHeight, el.clientHeight) + 'px';
     }, [sourceText]);
 
-    const detect_language = async (text) => {
-        try {
-            setDetectLanguage(await detect(text));
-        } catch (e) {
-            toast.danger(e.toString());
-            setDetectLanguage('en');
-        }
-    };
+    function updateDraft(text) {
+        draft.current = text;
+        setSourceText(text);
+    }
 
-    let sourceTextChangeTimer = null;
-    const changeSourceText = async (text) => {
+    function invalidateDraft() {
+        clearTimeout(timer.current);
+        setSubmission(null);
+        return ++generation.current;
+    }
+
+    function submitIncoming(text, version) {
+        if (version !== generation.current) return;
+        const next = incrementalTranslate ? appendText(draft.current, text) : text;
+        updateDraft(next);
+        submitTranslation(next);
+    }
+
+    async function submitTranslation(text) {
+        clearTimeout(timer.current);
+        const version = ++generation.current;
+        const secondLanguage = (await store.get('translate_second_language').catch(() => null)) ?? 'en';
+        let language;
+        try {
+            language = await detect(text);
+        } catch (error) {
+            if (version !== generation.current) return;
+            toast.danger(String(error));
+            language = 'en';
+        }
+        if (version !== generation.current) return;
+        setDetectLanguage(language);
+        setSubmission({ text, language, secondLanguage });
+    }
+
+    function changeSourceText(text) {
+        invalidateDraft();
         setDetectLanguage('');
-        await setSourceText(text);
+        updateDraft(text);
         if (dynamicTranslate) {
-            if (sourceTextChangeTimer) {
-                clearTimeout(sourceTextChangeTimer);
-            }
-            sourceTextChangeTimer = setTimeout(() => {
-                detect_language(text).then(() => {
-                    syncSourceText();
-                });
-            }, 1000);
+            timer.current = setTimeout(() => submitTranslation(text), 1000);
         }
     }
+
+    useEffect(() => () => {
+        clearTimeout(timer.current);
+        generation.current++;
+    }, []);
 
     const transformVarName = function (str) {
         let str2 = str;
@@ -407,10 +414,8 @@ export default function SourceArea(props) {
                                     className='h-8 w-8'
                                     onPress={() => {
                                         const newText = normalizeText(sourceText, true);
-                                        setSourceText(newText);
-                                        detect_language(newText).then(() => {
-                                            syncSourceText();
-                                        });
+                                        updateDraft(newText);
+                                        submitTranslation(newText);
                                     }}
                                 >
                                     <IconInputX />
@@ -427,7 +432,8 @@ export default function SourceArea(props) {
                                     className='h-8 w-8'
                                     isDisabled={sourceText === ''}
                                     onPress={() => {
-                                        setSourceText('', true);
+                                        invalidateDraft();
+                                        updateDraft('');
                                         setDetectLanguage('');
                                     }}
                                 >
@@ -456,9 +462,7 @@ export default function SourceArea(props) {
                             isIconOnly
                             className='h-8 w-8 font-bold'
                             onPress={() => {
-                                detect_language(sourceText).then(() => {
-                                    syncSourceText();
-                                });
+                                submitTranslation(sourceText);
                             }}
                         >
                             <IconLanguage />

@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import Database from '@tauri-apps/plugin-sql';
 import { nanoid } from 'nanoid';
 import { useSpring, animated } from '@react-spring/web';
-import { useAtomValue } from 'jotai';
+import { atom, useAtomValue } from 'jotai';
 import useMeasure from 'react-use-measure';
 
 import * as builtinCollectionServices from '../../../../services/collection';
@@ -24,7 +24,7 @@ import { sourceLanguageAtom, targetLanguageAtom } from '../LanguageArea';
 import { resolveTargetLanguage } from '../../../../utils/language';
 import { useConfig, useVoice } from '../../../../hooks';
 import { warmUpAudioOutput } from '../../../../utils/audio_output';
-import { sourceTextAtom, detectLanguageAtom } from '../SourceArea';
+import { submissionAtom } from '../SourceArea';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import { sendNotification } from '../../../../utils/notification';
 import * as builtinServices from '../../../../services/translate';
@@ -41,7 +41,18 @@ import {
 } from '../../../../utils/service_instance';
 import { resolveServiceIcon } from '../../../../utils/service_icon';
 
-let translateID = [];
+const translationRequestAtom = atom((get) => {
+    const submission = get(submissionAtom);
+    const sourceLanguage = get(sourceLanguageAtom);
+    const targetLanguage = get(targetLanguageAtom);
+    if (!submission || !sourceLanguage || !targetLanguage) return null;
+    return {
+        ...submission,
+        sourceLanguage,
+        targetLanguage: resolveTargetLanguage(sourceLanguage, targetLanguage, submission.language, submission.secondLanguage),
+        id: nanoid(),
+    };
+});
 
 export default function TargetArea(props) {
     const { index, name, translateServiceInstanceList, pluginList, serviceInstanceConfigMap, ...drag } = props;
@@ -54,7 +65,6 @@ export default function TargetArea(props) {
 
     const [collectionServiceList] = useConfig('collection_service_list', []);
     const [ttsServiceList] = useConfig('tts_service_list', ['lingva_tts']);
-    const [translateSecondLanguage] = useConfig('translate_second_language', 'en');
     const [historyDisable] = useConfig('history_disable', false);
     const [isLoading, setIsLoading] = useState(false);
     const [hide, setHide] = useState(true);
@@ -63,14 +73,14 @@ export default function TargetArea(props) {
     const [resultLanguage, setResultLanguage] = useState('');
     const [error, setError] = useState('');
 
-    const sourceText = useAtomValue(sourceTextAtom);
-    const sourceLanguage = useAtomValue(sourceLanguageAtom);
-    const targetLanguage = useAtomValue(targetLanguageAtom);
+    const request = useAtomValue(translationRequestAtom);
+    const { text: sourceText = '', language: detectLanguage = '', sourceLanguage, targetLanguage } = request ?? {};
+    const attempt = useRef(null);
+    const cardRequest = useRef(null);
     const [autoCopy] = useConfig('translate_auto_copy', 'disable');
     const [hideWindow] = useConfig('translate_hide_window', false);
     const [clipboardMonitor] = useConfig('clipboard_monitor', false);
 
-    const detectLanguage = useAtomValue(detectLanguageAtom);
     const [ttsPluginInfo, setTtsPluginInfo] = useState();
     const { t } = useTranslation();
     const textAreaRef = useRef();
@@ -83,19 +93,14 @@ export default function TargetArea(props) {
         }
     }, [error]);
 
-    // listen to translation
+    const ready = [autoCopy, hideWindow, clipboardMonitor, historyDisable]
+        .every((setting) => setting !== null);
+
     useEffect(() => {
         setResult('');
         setError('');
-        if (
-            sourceText.trim() !== '' &&
-            sourceLanguage &&
-            targetLanguage &&
-            detectLanguage !== '' &&
-            autoCopy !== null &&
-            hideWindow !== null &&
-            clipboardMonitor !== null
-        ) {
+        setIsLoading(false);
+        if (request && sourceText.trim() && ready) {
             if (autoCopy === 'source' && !clipboardMonitor) {
                 writeText(sourceText).then(() => {
                     if (hideWindow) {
@@ -103,42 +108,38 @@ export default function TargetArea(props) {
                     }
                 });
             }
-            translate();
+            // Changing one card's service starts a separate translation on that card.
+            if (cardRequest.current?.request !== request) {
+                cardRequest.current = { request, service: currentTranslateServiceInstanceKey, id: request.id };
+            } else if (cardRequest.current.service !== currentTranslateServiceInstanceKey) {
+                cardRequest.current = { request, service: currentTranslateServiceInstanceKey, id: nanoid() };
+            }
+            translate(cardRequest.current.id);
         }
-    }, [
-        sourceText,
-        sourceLanguage,
-        targetLanguage,
-        detectLanguage,
-        autoCopy,
-        hideWindow,
-        currentTranslateServiceInstanceKey,
-        clipboardMonitor,
-    ]);
+        return () => { attempt.current = null; };
+    }, [request, ready, currentTranslateServiceInstanceKey]);
 
-    // todo: history panel use service instance key
-    const addToHistory = async (text, source, target, serviceInstanceKey, result) => {
-        const db = await Database.load('sqlite:history.db');
-
-        await db
-            .execute(
-                'INSERT into history (text, source, target, service, result, timestamp) VALUES ($1, $2, $3, $4, $5, $6)',
-                [text, source, target, serviceInstanceKey, result, Date.now()]
-            )
-            .then(
-                (v) => {
-                    db.close();
-                },
-                (e) => {
-                    db.execute(
-                        'CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,service TEXT NOT NULL, result TEXT NOT NULL,timestamp INTEGER NOT NULL)'
-                    ).then(() => {
-                        db.close();
-                        addToHistory(text, source, target, serviceInstanceKey, result);
-                    });
-                }
-            );
-    };
+    function recordResult(requestId, retry, target, value) {
+        if (historyDisable || value == null) return;
+        const db = Database.get('sqlite:history.db');
+        db.execute(
+            `INSERT INTO history (text, source, target, results, timestamp, request_id)
+             VALUES ($1, $2, $3, json_object($4, $5), $6, $7)
+             ON CONFLICT(request_id) DO UPDATE SET
+                 results = json_patch(history.results, excluded.results)
+             WHERE $8 = 1 OR NOT EXISTS (SELECT 1 FROM json_each(history.results) WHERE key = $4)`,
+            [
+                sourceText.trim(),
+                sourceLanguage === 'auto' ? detectLanguage : sourceLanguage,
+                target,
+                currentTranslateServiceInstanceKey,
+                typeof value === 'string' ? value.trim() : JSON.stringify(value),
+                Date.now(),
+                requestId,
+                Number(retry),
+            ]
+        ).catch((error) => logError(String(error)));
+    }
 
     function invokeOnce(fn) {
         let isInvoke = false;
@@ -153,33 +154,39 @@ export default function TargetArea(props) {
         };
     }
 
-    const translate = async () => {
-        let id = nanoid();
-        translateID[index] = id;
+    const translate = async (requestId, retry = false) => {
+        const id = nanoid();
+        attempt.current = id;
+        function reject(error) {
+            if (attempt.current !== id) return;
+            setError(String(error));
+            setIsLoading(false);
+        }
 
         const translateServiceName = getServiceName(currentTranslateServiceInstanceKey);
 
         if (whetherPluginService(currentTranslateServiceInstanceKey)) {
             const pluginInfo = pluginList['translate'][translateServiceName];
             if (sourceLanguage in pluginInfo.language && targetLanguage in pluginInfo.language) {
-                const newTargetLanguage = resolveTargetLanguage(
-                    sourceLanguage,
-                    targetLanguage,
-                    detectLanguage,
-                    translateSecondLanguage
-                );
-                setResultLanguage(newTargetLanguage);
+                setResultLanguage(targetLanguage);
                 setIsLoading(true);
                 setHide(true);
                 const instanceConfig = serviceInstanceConfigMap[currentTranslateServiceInstanceKey];
                 instanceConfig['enable'] = 'true';
                 const setHideOnce = invokeOnce(setHide);
-                let [func, utils] = await invoke_plugin('translate', translateServiceName);
-                func(sourceText.trim(), pluginInfo.language[sourceLanguage], pluginInfo.language[newTargetLanguage], {
+                let plugin;
+                try {
+                    plugin = await invoke_plugin('translate', translateServiceName);
+                } catch (error) {
+                    reject(error);
+                    return;
+                }
+                const [func, utils] = plugin;
+                func(sourceText.trim(), pluginInfo.language[sourceLanguage], pluginInfo.language[targetLanguage], {
                     config: instanceConfig,
                     detect: detectLanguage,
                     setResult: (v) => {
-                        if (translateID[index] !== id) return;
+                        if (attempt.current !== id) return;
                         setResult(v);
                         setHideOnce(false);
                     },
@@ -187,21 +194,13 @@ export default function TargetArea(props) {
                 }).then(
                     (v) => {
                         info(`[${currentTranslateServiceInstanceKey}]resolve:` + v);
-                        if (translateID[index] !== id) return;
+                        if (attempt.current !== id) return;
                         setResult(typeof v === 'string' ? v.trim() : v);
                         setIsLoading(false);
                         if (v !== '') {
                             setHideOnce(false);
                         }
-                        if (!historyDisable) {
-                            addToHistory(
-                                sourceText.trim(),
-                                detectLanguage,
-                                newTargetLanguage,
-                                translateServiceName,
-                                typeof v === 'string' ? v.trim() : v
-                            );
-                        }
+                        recordResult(requestId, retry, targetLanguage, v);
                         if (index === 0 && !clipboardMonitor) {
                             switch (autoCopy) {
                                 case 'target':
@@ -228,9 +227,7 @@ export default function TargetArea(props) {
                     },
                     (e) => {
                         info(`[${currentTranslateServiceInstanceKey}]reject:` + e);
-                        if (translateID[index] !== id) return;
-                        setError(e.toString());
-                        setIsLoading(false);
+                        reject(e);
                     }
                 );
             } else {
@@ -239,23 +236,17 @@ export default function TargetArea(props) {
         } else {
             const LanguageEnum = builtinServices[translateServiceName].Language;
             if (sourceLanguage in LanguageEnum && targetLanguage in LanguageEnum) {
-                const newTargetLanguage = resolveTargetLanguage(
-                    sourceLanguage,
-                    targetLanguage,
-                    detectLanguage,
-                    translateSecondLanguage
-                );
-                setResultLanguage(newTargetLanguage);
+                setResultLanguage(targetLanguage);
                 setIsLoading(true);
                 setHide(true);
                 const instanceConfig = serviceInstanceConfigMap[currentTranslateServiceInstanceKey];
                 const setHideOnce = invokeOnce(setHide);
                 builtinServices[translateServiceName]
-                    .translate(sourceText.trim(), LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                    .translate(sourceText.trim(), LanguageEnum[sourceLanguage], LanguageEnum[targetLanguage], {
                         config: instanceConfig,
                         detect: detectLanguage,
                         setResult: (v) => {
-                            if (translateID[index] !== id) return;
+                            if (attempt.current !== id) return;
                             setResult(v);
                             setHideOnce(false);
                         },
@@ -263,21 +254,13 @@ export default function TargetArea(props) {
                     .then(
                         (v) => {
                             info(`[${currentTranslateServiceInstanceKey}]resolve:` + v);
-                            if (translateID[index] !== id) return;
+                            if (attempt.current !== id) return;
                             setResult(typeof v === 'string' ? v.trim() : v);
                             setIsLoading(false);
                             if (v !== '') {
                                 setHideOnce(false);
                             }
-                            if (!historyDisable) {
-                                addToHistory(
-                                    sourceText.trim(),
-                                    detectLanguage,
-                                    newTargetLanguage,
-                                    translateServiceName,
-                                    typeof v === 'string' ? v.trim() : v
-                                );
-                            }
+                            recordResult(requestId, retry, targetLanguage, v);
                             if (index === 0 && !clipboardMonitor) {
                                 switch (autoCopy) {
                                     case 'target':
@@ -304,9 +287,7 @@ export default function TargetArea(props) {
                         },
                         (e) => {
                             info(`[${currentTranslateServiceInstanceKey}]reject:` + e);
-                            if (translateID[index] !== id) return;
-                            setError(e.toString());
-                            setIsLoading(false);
+                            reject(e);
                         }
                     );
             } else {
@@ -616,7 +597,7 @@ export default function TargetArea(props) {
                                         onPress={() => {
                                             setError('');
                                             setResult('');
-                                            translate();
+                                            translate(cardRequest.current.id, true);
                                         }}
                                     >
                                         <IconRefresh />

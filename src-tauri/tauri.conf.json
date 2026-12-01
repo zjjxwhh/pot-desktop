@@ -78,6 +78,7 @@
         }
     },
     "plugins": {
+        "sql": { "preload": ["sqlite:history.db"] },
         "updater": {
             "endpoints": [
                 "https://github.com/zjjxwhh/pot-desktop/releases/download/updater/update.json"
