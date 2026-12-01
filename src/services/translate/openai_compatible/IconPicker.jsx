@@ -34,9 +34,9 @@ export default function IconPicker(props) {
     // 首次打开时动态加载图标库（不进主 bundle）
     useEffect(() => {
         if (state.isOpen && iconsData === null) {
-            Promise.all([import('@lobehub/icons/es/icons.js'), import('@lobehub/icons/es/toc.json')]).then(
-                ([mod, toc]) => {
-                    setIconsData({ mod, toc: toc.default ?? toc });
+            Promise.all([import('@lobehub/icons/es/icons'), import('@lobehub/icons/es/toc')]).then(
+                ([mod, { toc }]) => {
+                    setIconsData({ mod, toc });
                 },
                 (e) => {
                     toast.danger(t('services.translate.openai_compatible.icon_load_failed'), {
