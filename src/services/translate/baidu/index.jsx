@@ -1,7 +1,7 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
 import { nanoid } from 'nanoid';
-import md5 from 'md5';
+import { md5Hex } from '../../../utils/crypto.js';
 
 export async function translate(text, from, to, options = {}) {
     const { config } = options;
@@ -16,7 +16,7 @@ export async function translate(text, from, to, options = {}) {
     }
 
     const str = appid + text + salt + secret;
-    const sign = md5(str);
+    const sign = md5Hex(str);
 
     const query = new URLSearchParams({
         q: text,

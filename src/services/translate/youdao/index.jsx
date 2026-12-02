@@ -1,6 +1,6 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
-import CryptoJS from 'crypto-js';
+import { sha256Hex } from '../../../utils/crypto.js';
 import { nanoid } from 'nanoid';
 
 export async function translate(text, from, to, options = {}) {
@@ -13,7 +13,7 @@ export async function translate(text, from, to, options = {}) {
     const curtime = String(Math.round(new Date().getTime() / 1000));
     const salt = nanoid();
     const str1 = appkey + truncate(text) + salt + curtime + key;
-    const sign = CryptoJS.SHA256(str1).toString(CryptoJS.enc.Hex);
+    const sign = sha256Hex(str1);
 
     const query = new URLSearchParams({
         q: text,

@@ -1,7 +1,6 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
-import HmacSHA1 from 'crypto-js/hmac-sha1';
-import base64 from 'crypto-js/enc-base64';
+import { bytesToBase64, hmac, sha1, utf8ToBytes } from '../../../utils/crypto.js';
 
 export async function translate(text, from, to, options = {}) {
     const { config } = options;
@@ -37,7 +36,7 @@ export async function translate(text, from, to, options = {}) {
     stringToSign = stringToSign.replaceAll('+', '%252B');
     stringToSign = stringToSign.replaceAll(',', '%252C');
 
-    let signature = base64.stringify(HmacSHA1(stringToSign, accesskey_secret + '&'));
+    let signature = bytesToBase64(hmac(sha1, utf8ToBytes(accesskey_secret + '&'), utf8ToBytes(stringToSign)));
 
     CanonicalizedQueryString = CanonicalizedQueryString + '&Signature=' + encodeURIComponent(signature);
 

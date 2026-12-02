@@ -2,7 +2,7 @@ import i18n from '../../../i18n';
 import { readFile, BaseDirectory } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import { nanoid } from 'nanoid';
-import md5 from 'md5';
+import { md5Hex } from '../../../utils/crypto.js';
 
 export async function recognize(base64, language, options = {}) {
     const { config } = options;
@@ -17,8 +17,8 @@ export async function recognize(base64, language, options = {}) {
     }
 
     let file = await readFile('pot_screenshot_cut.png', { baseDir: BaseDirectory.AppCache });
-    const str = appid + md5(file) + salt + 'APICUIDmac' + secret;
-    const sign = md5(str);
+    const str = appid + md5Hex(file) + salt + 'APICUIDmac' + secret;
+    const sign = md5Hex(str);
 
     const form = new FormData();
     form.append('image', new Blob([file], { type: 'image/png' }), 'pot_screenshot_cut.png');

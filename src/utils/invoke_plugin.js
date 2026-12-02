@@ -3,7 +3,18 @@ import { readFile, readTextFile } from '@tauri-apps/plugin-fs';
 import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http';
 import { invoke } from '@tauri-apps/api/core';
 import Database from '@tauri-apps/plugin-sql';
-import CryptoJS from 'crypto-js';
+import {
+    base64ToUtf8,
+    bytesToBase64,
+    bytesToHex,
+    hexToBytes,
+    hmac,
+    md5,
+    sha1,
+    sha256,
+    sha512,
+    utf8ToBytes,
+} from './crypto.js';
 import { osType } from './env';
 
 // External .potext plugins were written against Tauri 1's osType values, so map
@@ -185,7 +196,18 @@ export async function invoke_plugin(pluginType, pluginName) {
         readBinaryFile: readFile,
         readTextFile,
         Database,
-        CryptoJS,
+        nobleHashes: {
+            hmac,
+            md5,
+            sha1,
+            sha256,
+            sha512,
+            utf8ToBytes,
+            bytesToHex,
+            hexToBytes,
+            bytesToBase64,
+            base64ToUtf8,
+        },
         run,
         cacheDir, // String
         pluginDir, // String

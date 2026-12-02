@@ -1,21 +1,11 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
-import hmacSHA256 from 'crypto-js/hmac-sha256';
-import hashSHA256 from 'crypto-js/sha256';
-import hex from 'crypto-js/enc-hex';
+import { bytesToHex, hmacSha256, sha256Hex } from '../../../utils/crypto.js';
 
 export async function recognize(base64, language, options = {}) {
     const { config } = options;
 
     const { secret_key, secret_id } = config;
-
-    function sha256(message, secret = '') {
-        return hmacSHA256(message, secret);
-    }
-
-    function getHash(message) {
-        return hashSHA256(message).toString();
-    }
 
     function getDate(timestamp) {
         const date = new Date(timestamp * 1000);
@@ -42,7 +32,7 @@ export async function recognize(base64, language, options = {}) {
     const payload = JSON.stringify(body);
     // const payload = "{\"Limit\": 1, \"Filters\": [{\"Values\": [\"\\u672a\\u547d\\u540d\"], \"Name\": \"instance-name\"}]}"
 
-    const hashedRequestPayload = getHash(payload);
+    const hashedRequestPayload = sha256Hex(payload);
     const httpRequestMethod = 'POST';
     const canonicalUri = '/';
     const canonicalQueryString = '';
@@ -65,15 +55,15 @@ export async function recognize(base64, language, options = {}) {
 
     // ************* 步骤 2：拼接待签名字符串 *************
     const algorithm = 'TC3-HMAC-SHA256';
-    const hashedCanonicalRequest = getHash(canonicalRequest);
+    const hashedCanonicalRequest = sha256Hex(canonicalRequest);
     const credentialScope = date + '/' + service + '/' + 'tc3_request';
     const stringToSign = algorithm + '\n' + timestamp + '\n' + credentialScope + '\n' + hashedCanonicalRequest;
 
     // ************* 步骤 3：计算签名 *************
-    const kDate = sha256(date, 'TC3' + secret_key);
-    const kService = sha256(service, kDate);
-    const kSigning = sha256('tc3_request', kService);
-    const signature = hex.stringify(sha256(stringToSign, kSigning));
+    const kDate = hmacSha256(date, 'TC3' + secret_key);
+    const kService = hmacSha256(service, kDate);
+    const kSigning = hmacSha256('tc3_request', kService);
+    const signature = bytesToHex(hmacSha256(stringToSign, kSigning));
 
     // ************* 步骤 4：拼接 Authorization *************
     const authorization =

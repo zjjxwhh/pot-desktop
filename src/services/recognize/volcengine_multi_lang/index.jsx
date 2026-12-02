@@ -1,6 +1,6 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
-import CryptoJS from 'crypto-js';
+import { bytesToHex, hmacSha256, sha256Hex } from '../../../utils/crypto.js';
 
 export async function recognize(base64, language, options = {}) {
     const { config } = options;
@@ -43,7 +43,7 @@ async function query(img_base64, action, serviceVersion, appid, secret) {
     let body = `image_base64=${encodeURIComponent(
         img_base64
     )}&approximate_pixel=${approximate_pixel}&mode=${mode}&filter_thresh=${filter_thresh}`;
-    let body_hash = CryptoJS.SHA256(body).toString(CryptoJS.enc.Hex);
+    let body_hash = sha256Hex(body);
 
     // Header X-Date
     let today = new Date();
@@ -110,15 +110,15 @@ async function query(img_base64, action, serviceVersion, appid, secret) {
         md['signed_headers'] +
         '\n' +
         body_hash;
-    let hashed_canon_req = CryptoJS.SHA256(canoncial_request).toString(CryptoJS.enc.Hex);
+    let hashed_canon_req = sha256Hex(canoncial_request);
 
-    let kdate = CryptoJS.HmacSHA256(md['date'], secret);
-    let kregion = CryptoJS.HmacSHA256(md['region'], kdate);
-    let kservice = CryptoJS.HmacSHA256(md['service'], kregion);
-    let signing_key = CryptoJS.HmacSHA256('request', kservice);
+    let kdate = hmacSha256(md['date'], secret);
+    let kregion = hmacSha256(md['region'], kdate);
+    let kservice = hmacSha256(md['service'], kregion);
+    let signing_key = hmacSha256('request', kservice);
 
     let signing_str = md['algorithm'] + '\n' + xDate + '\n' + md['credential_scope'] + '\n' + hashed_canon_req;
-    let sign = CryptoJS.HmacSHA256(signing_str, signing_key).toString(CryptoJS.enc.Hex);
+    let sign = bytesToHex(hmacSha256(signing_str, signing_key));
     headers['Authorization'] =
         md['algorithm'] +
         ' Credential=' +

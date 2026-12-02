@@ -1,8 +1,6 @@
 import i18n from '../../../i18n';
 import { fetch } from '@tauri-apps/plugin-http';
-import hmacSHA256 from 'crypto-js/hmac-sha256';
-import hashSHA256 from 'crypto-js/sha256';
-import Base64 from 'crypto-js/enc-base64';
+import { bytesToBase64, hmacSha256, sha256, utf8ToBytes } from '../../../utils/crypto.js';
 
 export async function recognize(base64, language, options = {}) {
     const { config } = options;
@@ -26,10 +24,9 @@ export async function recognize(base64, language, options = {}) {
     const host = 'rest-api.xfyun.cn';
     const date = new Date().toUTCString();
     const request_line = 'POST /v2/itr HTTP/1.1';
-    const digest = 'SHA-256=' + Base64.stringify(hashSHA256(JSON.stringify(body)));
+    const digest = 'SHA-256=' + bytesToBase64(sha256(utf8ToBytes(JSON.stringify(body))));
     const signature_origin = `host: ${host}\ndate: ${date}\n${request_line}\ndigest: ${digest}`;
-    const signature_sha = hmacSHA256(signature_origin, apisecret);
-    const signature = Base64.stringify(signature_sha);
+    const signature = bytesToBase64(hmacSha256(signature_origin, apisecret));
     const authorization = `api_key="${apikey}", algorithm="hmac-sha256", headers="host date request-line digest", signature="${signature}"`;
     const headers = {
         'Content-Type': 'application/json',

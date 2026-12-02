@@ -169,6 +169,15 @@ pot 插件的扩展名为 `.potext`, 下载得到`.potext`文件之后， 在 �
 
 在 [Plugin List](https://pot-app.com/plugin.html) 中的 [模板](https://pot-app.com/plugin.html#%E6%A8%A1%E6%9D%BF) 章节提供了各种插件的开发模板，具体的开发文档请查看对应的模板仓库。
 
+签名和哈希使用 `utils.nobleHashes`。旧插件中使用 `utils.CryptoJS` 的调用需要迁移。哈希与 HMAC 接收并返回 `Uint8Array`。
+
+```js
+const { hmac, sha256, utf8ToBytes, bytesToHex } = options.utils.nobleHashes;
+const signature = bytesToHex(hmac(sha256, utf8ToBytes(secret), utf8ToBytes(message)));
+```
+
+`sha1` 和 `md5` 可用于兼容仍要求这些算法的服务接口。输出 Base64 时使用 `bytesToBase64`。
+
 <div align="center">
 
 # 安装指南
